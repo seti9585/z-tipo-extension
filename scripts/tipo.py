@@ -158,6 +158,47 @@ def embedding_names() -> set:
         return set()
 
 
+def split_button_tags(prompt, known_embeddings):
+    """Keep standalone control tags outside the model, including their emphasis."""
+    fields = prompt.split(",")
+    kept = []
+    protected = []
+    for field in fields:
+        raw = field.strip()
+        if "_" in raw:
+            parts = parse_prompt_attention(raw)
+            if len(parts) == 1:
+                name = parts[0][0]
+                if re.fullmatch(r"__[^\s,]+__", name) or name.lower() in known_embeddings:
+                    protected.append((len(kept), raw))
+                    continue
+        kept.append(field)
+    return kept, protected
+
+
+def restore_button_tags(result, kept, protected):
+    """Anchor each control to a surviving input tag, ahead of prose if none survive."""
+    # Match complete tag fields so prose mentioning an input tag is left alone.
+    matches = {}
+    for match in re.finditer(r"(?:^|(?<=[,\n]))[^\S\n]*([^,\n]+?)[^\S\n]*(?=,|\n|$)", result):
+        matches.setdefault(match[1].strip(), match.span(1))
+    insertions = {}
+    for index, raw in protected:
+        following = next((matches[t.strip()][0] for t in kept[index:] if t.strip() in matches), None)
+        if following is not None:
+            pos, before = following, True
+        else:
+            preceding = next((matches[t.strip()][1] for t in reversed(kept[:index]) if t.strip() in matches), None)
+            pos, before = (0, True) if preceding is None else (preceding, False)
+        insertions.setdefault((pos, before), []).append(raw)
+    for (pos, before), tags in sorted(insertions.items(), reverse=True):
+        group = ", ".join(tags)
+        addition = group + ", " if before else ", " + group
+        result = result[:pos] + addition + result[pos:]
+    return result
+
+
+
 def embedding_spellings(tags) -> dict:
     """Map kgen's spaced form back to the original, for embeddings only.
 
@@ -758,7 +799,16 @@ class TIPOScript(scripts.Script):
         if seed == -1:
             seed = random.randrange(2**31 - 1)
             args[3] = seed
-        return self._process(*args)
+        prompt = args[0].strip() or args[-1]
+        if "_" not in prompt:
+            return self._process(*args)
+        kept, protected = split_button_tags(prompt, embedding_names())
+        if not protected:
+            return self._process(*args)
+        # Both arguments feed the same tag input via _process's fallback.
+        args[0] = args[-1] = ",".join(kept).strip()
+        result = self._process(*args)
+        return restore_button_tags(result, kept, protected)
 
     def _process(
         self,
