@@ -180,9 +180,9 @@ def split_button_tags(prompt, known_embeddings):
         raw = field.strip()
         if "_" in raw:
             parts = parse_prompt_attention(raw)
-            # Preserve the original NegPiP expression even before the WebUI
+            # Preserve explicit emphasis on underscore names even before the WebUI
             # has populated the embedding database for the current model.
-            if any(weight < 0 and "_" in text for text, weight in parts):
+            if any(weight != 1.0 and "_" in text for text, weight in parts):
                 protected.append((len(kept), raw))
                 continue
             if len(parts) == 1:
