@@ -160,13 +160,31 @@ def embedding_names() -> set:
 
 def split_button_tags(prompt, known_embeddings):
     """Keep standalone control tags outside the model, including their emphasis."""
-    fields = prompt.split(",")
+    # A comma inside (tag, embedding:-1.5) belongs to the weighted group.
+    fields = []
+    stack = []
+    start = 0
+    for token in re.finditer(r"\\.|[()\[\],]", prompt):
+        char = token[0]
+        if char in ("(", "["):
+            stack.append(")" if char == "(" else "]")
+        elif stack and char == stack[-1]:
+            stack.pop()
+        elif char == "," and not stack:
+            fields.append(prompt[start:token.start()])
+            start = token.end()
+    fields.append(prompt[start:])
     kept = []
     protected = []
     for field in fields:
         raw = field.strip()
         if "_" in raw:
             parts = parse_prompt_attention(raw)
+            # Preserve the original NegPiP expression even before the WebUI
+            # has populated the embedding database for the current model.
+            if any(weight < 0 and "_" in text for text, weight in parts):
+                protected.append((len(kept), raw))
+                continue
             if len(parts) == 1:
                 name = parts[0][0]
                 if re.fullmatch(r"__[^\s,]+__", name) or name.lower() in known_embeddings:
